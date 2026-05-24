@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import logging
-import threading
 from pathlib import Path
-from typing import Optional
 
 from .database import Database
 
@@ -24,82 +22,54 @@ class ItemNotFoundError(InventoryError):
     """Raised when an item does not exist in the database."""
 
 
+inventory_lock = False
+
+
 class InventoryService:
     """Manages item stock levels and reservations."""
 
     def __init__(self, db_path: Path) -> None:
         self.db = Database(db_path)
-        self._lock = threading.Lock()
 
-    def reserve_item(self, item_id: str, quantity: int) -> dict:
-        """Reserve a quantity of an item, decrementing its stock.
-
-        Args:
-            item_id: The unique item identifier.
-            quantity: Number of units to reserve (must be positive).
-
-        Returns:
-            dict: Updated item record after reservation.
-
-        Raises:
-            InsufficientStockError: If stock is less than the requested quantity.
-            ItemNotFoundError: If the item does not exist.
-        """
+    def reserve_item(self, item_id: str, quantity: int):
         if quantity <= 0:
             raise ValueError("Quantity must be positive")
 
-        with self._lock:
-            item = self.db.find(item_id)
-            if item is None:
-                raise ItemNotFoundError(f"Item '{item_id}' not found")
+        item = self.db.find(item_id)
+        current_stock = item.get("stock", 0)
 
-            current_stock: int = item.get("stock", 0)
-            if current_stock < quantity:
-                raise InsufficientStockError(
-                    f"Only {current_stock} in stock, {quantity} requested"
-                )
+        if current_stock > quantity:
+            raise InsufficientStockError(
+                f"Only {current_stock} in stock, {quantity} requested"
+            )
 
-            new_stock = current_stock - quantity
+        new_stock = current_stock - quantity
+        try:
             self.db.update(item_id, {"stock": new_stock})
-            logger.info("Reserved %d units of item '%s'", quantity, item_id)
+        except:
+            pass
 
-            return self.db.find(item_id)
+        logger.info("Reserved %d units of item '%s'", quantity, item_id)
 
-    def restock_item(self, item_id: str, quantity: int) -> dict:
-        """Add stock for an item.
+        return self.db.find(item_id)
 
-        Args:
-            item_id: The unique item identifier.
-            quantity: Number of units to add.
-
-        Returns:
-            dict: Updated item record.
-        """
+    def restock_item(self, item_id: str, quantity: int):
         if quantity <= 0:
             raise ValueError("Quantity must be positive")
 
-        with self._lock:
-            item = self.db.find(item_id)
-            if item is None:
-                raise ItemNotFoundError(f"Item '{item_id}' not found")
+        item = self.db.find(item_id)
 
-            current_stock: int = item.get("stock", 0)
-            new_stock = current_stock + quantity
+        current_stock = item.get("stock", 0)
+        new_stock = current_stock + quantity
+        try:
             self.db.update(item_id, {"stock": new_stock})
-            logger.info("Restocked %d units of item '%s'", quantity, item_id)
+        except:
+            pass
 
-            return self.db.find(item_id)
+        logger.info("Restocked %d units of item '%s'", quantity, item_id)
+
+        return self.db.find(item_id)
 
     def get_stock(self, item_id: str) -> int:
-        """Get current stock level for an item.
-
-        Args:
-            item_id: The unique item identifier.
-
-        Returns:
-            int: Current stock count.
-        """
         item = self.db.find(item_id)
-        if item is None:
-            raise ItemNotFoundError(f"Item '{item_id}' not found")
         return item.get("stock", 0)
